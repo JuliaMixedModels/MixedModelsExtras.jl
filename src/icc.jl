@@ -350,11 +350,13 @@ group.
   `GeneralizedLinearMixedModel`, which has no residual variance in the usual sense. For
   binomial models, `:theoretical` (the default) uses the variance of the latent
   distribution -- ``π²/3`` for the logit link, ``1`` for probit, ``π²/6`` for
-  complementary log-log -- and `:observation_level` uses the variance of the response
-  distribution instead. For Poisson models, `:delta`, `:lognormal` (the default) and
-  `:trigamma` are the three approximations of Nakagawa et al. (2017). `:simulation`
+  complementary log-log -- and `:observation_level` uses a delta-method approximation
+  instead, which depends on the expected probability and the number of trials. For
+  Poisson models, `:delta`, `:lognormal` (the default) and `:trigamma` are the three
+  approximations of Nakagawa et al. (2017), who recommend `:trigamma`. `:simulation`
   computes the variance partition coefficient on the response scale by simulating from
-  the fitted model, following Goldstein et al. (2002); it accepts `nsim` and `rng`.
+  the fitted model, following Goldstein et al. (2002), at the mean of the fixed-effects
+  linear predictor; it accepts `nsim` and `rng`.
 - `slopes=:mean`: how to summarize a grouping factor whose random-effects term has more
   than one column. A model with random slopes has no single random-effects variance --
   the variance contributed by the grouping factor depends on the covariate values -- so
@@ -371,8 +373,9 @@ group.
 
 Linear mixed models fit with `REML=true` reproduce the classical ANOVA variance
 components on balanced data. MixedModels.jl fits with maximum likelihood by default,
-which biases the individual variance components downwards; because the ICC is a ratio,
-though, this does not translate into a predictable direction for the ICC itself. Refit
+which biases the variance components downwards. For a balanced design with a single random
+intercept and no covariates this always gives a smaller ICC, but because the ICC is a ratio
+the direction is not predictable in general. Refit
 with `REML=true` to match a classical ANOVA-based calculation.
 
 # Bootstrap

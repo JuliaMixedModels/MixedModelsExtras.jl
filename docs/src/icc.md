@@ -11,9 +11,9 @@ end
 family of statistics that share a form -- a ratio of a variance component to a total
 variance -- but that answer different questions, carry different names in different
 literatures, and are frequently confused for one another. Liljequist, Elfving and Skavberg
-Roaldsen ([2019](https://doi.org/10.1371/journal.pone.0219854)) open their treatment by
-observing that the ICC "is not a single, well defined statistical parameter", and much of
-the confusion in applied work comes from reporting a number without saying which one it is.
+Roaldsen ([2019](https://doi.org/10.1371/journal.pone.0219854)) note that the usual recipes
+for choosing among them "are not always easily interpreted", and a reported ICC is hard to
+interpret if it does not say which one it is.
 
 This page lays out the coefficients that [`icc`](@ref) computes, what each one means, and
 how to choose between them.
@@ -29,8 +29,9 @@ and in what question they answer.
 | Inter-rater reliability | How well do raters agree? | a table of ratings | ICC(1,1)…ICC(3,k), ICC(A,1)… |
 | Group-mean reliability | How reliable are the group means? | a fitted `MixedModel` | ICC(2) in the Bliese sense |
 
-They are related -- all three reduce to the same ratio of variance components in the
-simplest case -- but they are not interchangeable, and the same symbol "ICC(2)" refers to
+They are related -- in a balanced one-way design, the first is the same ratio of variance
+components as ICC(1,1), and the third is the same as ICC(1,k) -- but they are not
+interchangeable, and the same symbol "ICC(2)" refers to
 two entirely different quantities in the second and third rows.
 
 ## Variance partitioning
@@ -70,13 +71,16 @@ denominator, and the two choices have different meanings:
   *after* adjusting for the covariates -- which is the quantity the classical ICC
   definition refers to, and the one you want when the covariates are experimental
   manipulations you are controlling for.
-- **Conditional ICC** (`conditional=true`), also called the *unadjusted* ICC, adds
+- **Conditional ICC** (`conditional=true`), more often called the *unadjusted* ICC, adds
   ``\mathrm{var}(X\beta)`` to the denominator. It gives the grouping factor's share of the
   *total* variance actually present in the data. It is always the smaller of the two when
   the fixed effects explain anything at all.
 
-The terminology follows Nakagawa, Johnson and Schielzeth (2017) and the R `performance`
-package. If a model has no fixed effects beyond the intercept, the two coincide.
+*Adjusted* ICC is the term used by Nakagawa, Johnson and Schielzeth (2017), and the R
+`performance` package (Lüdecke et al., 2021) contrasts it with the *unadjusted* ICC. Neither
+uses "conditional ICC" for the latter: in Nakagawa et al., "conditional" refers to a version
+of ``R^2``, and in `performance` to a model with covariates. If a model has no fixed effects
+beyond the intercept, the two coincide.
 
 ### Random slopes
 
@@ -113,9 +117,14 @@ For **binomial** families:
   implies: ``\pi^2/3`` for logit, ``1`` for probit, ``\pi^2/6`` for complementary log-log.
   The ICC is then a statement about a latent continuous variable underlying the binary
   response.
-- `:observation_level` uses the variance of the response distribution,
-  ``1/(\bar{p}(1-\bar{p}))`` for logit. Since ``1/(\bar{p}(1-\bar{p})) \geq 4 > \pi^2/3``,
-  this always gives a smaller ICC.
+- `:observation_level` uses the delta method to approximate, on the link scale, the variance
+  due to the response distribution: ``1/(n\bar{p}(1-\bar{p}))`` for logit, where ``n`` is the
+  number of trials. (If it varies between observations, its mean is used.) For binary data,
+  where ``n = 1``, this is at least ``4 > \pi^2/3`` and so always gives a smaller ICC. With
+  several trials per observation it can give a much larger one.
+
+The two answer different questions when there are several trials per observation: the
+theoretical variance is that of a single trial, whatever the number of trials.
 
 For **Poisson** models with a log link, all three approximations are functions of the
 expected count ``\lambda = \exp(\bar\eta + \sigma^2/2)``:
@@ -126,6 +135,11 @@ expected count ``\lambda = \exp(\bar\eta + \sigma^2/2)``:
 | `:lognormal` (default) | ``\ln(1 + 1/\lambda)`` |
 | `:trigamma` | ``\psi_1(\lambda)`` |
 
+These give similar results when ``\lambda`` is greater than 2. Nakagawa et al. (2017)
+recommend the trigamma function whenever it is available, as the most accurate of the three.
+The default here is nonetheless `:lognormal`, which is also the default in `performance`; use
+`method=:trigamma` to follow the recommendation, particularly when counts are low.
+
 !!! note "Changed in version 3.0"
     Earlier versions used a residual variance of exactly `1.0` for Poisson models, which is
     not one of the standard estimators. The default is now `:lognormal`, so Poisson ICCs
@@ -134,15 +148,24 @@ expected count ``\lambda = \exp(\bar\eta + \sigma^2/2)``:
 !!! note "Deviation from the reference implementations"
     Nakagawa et al. express ``\lambda`` and ``\bar{p}`` in terms of the intercept of a
     refitted intercept-only *null model*. MixedModels.jl does not retain the data needed to
-    refit one, so the mean of the fixed-effects linear predictor ``\overline{X\beta}`` is
-    used instead. The two agree exactly when the intercept is the only fixed effect, and
-    closely when the covariates are centred. Expect small differences from R's
-    `performance` and `MuMIn` for models with uncentred covariates.
+    refit one, so the expected response under the fitted model is averaged over the
+    observations instead. The two agree exactly when the intercept is the only fixed effect,
+    and otherwise differ to the extent that the two models imply different mean responses.
+
+    Two further differences from `performance` can be large. It treats an
+    observation-level random effect as overdispersion, so that it counts towards the
+    denominator only, while `icc(model)` treats it like any other grouping factor; name the
+    groups of interest, e.g. `icc(model, [:brood, :location])`, to exclude it from the
+    numerator. And for binomial models it divides the theoretical variance by the number of
+    trials, which Nakagawa et al. (2017, Table 2) do only for the observation-level variance.
 
 `method=:simulation` sidesteps the choice entirely. Following Goldstein et al. (2002), it
 simulates random effects from the fitted model, transforms them to the response scale, and
-partitions the variance there, so the result is a variance partition of the observed data
-rather than of a latent variable. It accepts `nsim` and `rng`. For binary data it is
+partitions the variance there, so the result is a variance partition on the scale of the
+observed data rather than of a latent variable. On that scale the partition depends on the
+covariates: Goldstein et al. compute it at chosen covariate values and recommend reporting it
+for a range of them, whereas `icc` evaluates it only at the mean of the fixed-effects linear
+predictor. Browne et al. (2005) extend the approach to binomial models with overdispersion. It accepts `nsim` and `rng`. For binary data it is
 typically noticeably smaller than the latent-scale ICC, and the gap between them is a good
 reminder that the latent-scale number is not a statement about the observed responses.
 
@@ -154,8 +177,10 @@ does not correct for the estimation of the fixed effects and gives different ---
 smaller --- variance components. MixedModels.jl fits with ML by default, so refit with
 `REML=true` if you want the ICC to match a classical ANOVA-based calculation.
 
-Note that ML bias does *not* translate into a predictable direction for the ICC itself: it
-is a ratio, and both numerator and denominator shift. GLMMs have no REML.
+The effect on the ICC itself depends on the model, because the ICC is a ratio. In a balanced
+design with a single random intercept and no other fixed effects, ML shrinks only the
+between-group variance and so always gives the smaller ICC. In general, both the numerator
+and the denominator shift, and the direction is not predictable. GLMMs have no REML.
 
 ## Inter-rater reliability
 
@@ -198,13 +223,14 @@ x_{ij} = \mu + r_i + c_j + v_{ij}.
 Three decisions pick out a coefficient, and they map onto the keyword arguments:
 
 - `model`: `:oneway` if each target is rated by a *different* set of raters, so that rater
-  effects cannot be separated from noise; `:twoway` if every rater rates every target.
+  effects cannot be separated from noise; `:twoway` if the same raters rate every target.
 - `type`: `:agreement` if you care whether raters give the *same* value; `:consistency` if
   you only care whether they *rank* targets the same way. Consistency excludes
   ``\sigma^2_c`` from the denominator, so it is the larger of the two whenever raters differ
   systematically.
 - `unit`: `:single` if a single rating will be used in practice; `:average` if the mean of
-  ``k`` ratings will be. Average-measure coefficients are always the larger.
+  ``k`` ratings will be. The average-measure coefficient is the larger of the two whenever the
+  ICC is positive.
 
 McGraw and Wong's remaining four forms distinguish random from fixed raters. Liljequist et
 al. show that this distinction does not change the formulas for a given data matrix -- only
@@ -213,17 +239,18 @@ the population the inference generalizes to -- so `icc` computes six distinct va
 ### The Liljequist workflow
 
 Rather than committing to a model in advance, Liljequist et al. (2019) recommend computing
-all of the coefficients and letting the data show what is going on. That is why `icc`
-returns all six by default. Their procedure:
+all three single-measure coefficients and letting the data show what is going on. They do
+not consider average measures, but `icc` returns those as well by default. Their procedure:
 
 1. Compare ICC(1), ICC(A,1) and ICC(C,1). If the three are close, there is no appreciable
    rater bias. If ICC(C,1) is much larger than ICC(A,1), there is.
 2. Confirm with the F test ``\mathrm{MSC}/\mathrm{MSE}``, reported as `biastest`.
-3. If there is no bias, report any of them -- they agree. If there is, report **both**
+3. If there is no bias, ICC(1) may be reported, and the others agree with it. If there is,
+   report **both**
    ICC(A,1) and ICC(C,1), because they carry complementary information: how well raters
    agree in absolute terms, and how well they agree about the ordering.
-4. Report the variance components ``\hat\sigma^2_r``, ``\hat\sigma^2_c``,
-   ``\hat\sigma^2_v`` alongside the coefficient. They are in the `varcomp` field.
+4. Calculate confidence intervals and the variance components ``\hat\sigma^2_r``,
+   ``\hat\sigma^2_c``, ``\hat\sigma^2_v``. The latter are in the `varcomp` field.
 
 The key warning is about ICC(1): when rater bias is present, it estimates *neither*
 population coefficient, because a one-way model folds bias and noise together. It is not a
@@ -242,12 +269,18 @@ variances to be non-negative and so cannot produce them, returning a boundary fi
 ### Estimators and intervals
 
 `estimator=:anova` (the default) computes the coefficients from ANOVA mean squares and
-reports the exact F-based confidence intervals of Shrout and Fleiss (1979) and McGraw and
-Wong (1996). It requires a complete, balanced design.
+reports the F-based confidence intervals of Shrout and Fleiss (1979) and McGraw and Wong
+(1996). These are exact for the one-way and consistency coefficients, but only approximate
+for absolute agreement. The two-way coefficients require that every rater rated every
+target. `model=:oneway` only requires equally many ratings for each target, and the raters
+may differ.
 
-`estimator=:lmm` fits a mixed model with crossed random intercepts for target and rater and
-derives the mean squares from its variance components. This handles unbalanced and
-incomplete data, at the cost of the exact intervals -- use
+`estimator=:lmm` derives the mean squares from the variance components of mixed models: one
+with crossed random intercepts for target and rater for the two-way coefficients, and one
+with a random intercept for target only for the one-way coefficients. This handles
+unbalanced and incomplete data. The average-measure coefficients then refer to the harmonic
+mean number of ratings per target, reported as `ratings_per_target`, and the F tests are
+omitted because they are not defined. The cost is that there are no F-based intervals -- use
 `MixedModels.parametricbootstrap` for an interval instead. With `reml=true` (the default)
 it reproduces the ANOVA values on balanced data.
 
@@ -255,9 +288,9 @@ it reproduces the ANOVA values on balanced data.
 
 Two sets of rule-of-thumb benchmarks are in common use: Cicchetti (1994) and Koo and Li
 (2016), the latter suggesting values below 0.5 indicate poor reliability, 0.5–0.75
-moderate, 0.75–0.9 good and above 0.9 excellent. Treat these as very rough. They ignore the
-width of the confidence interval, which for the small samples typical of reliability studies
-is often wide enough to span several categories, and what counts as adequate depends
+moderate, 0.75–0.9 good and above 0.9 excellent. Treat these as very rough. Koo and Li apply
+them to the confidence interval rather than to the estimate; for the small samples typical of
+reliability studies it is often wide enough to span several categories. And what counts as adequate depends
 entirely on the use to which the measurement will be put.
 
 ## Group-mean reliability
@@ -300,12 +333,17 @@ ci = confint(icc(boot, :subj))
 Because `MixedModelBootstrap` stores only variances and correlations, a random-slope model
 (or `conditional=true`, which needs the fixed-effects model matrix) additionally requires
 the original model as the `model` keyword argument. For a GLMM, the family must be given,
-since the bootstrap does not record it.
+since the bootstrap does not record it, along with either the link (`link=ProbitLink()`) or
+the original model:
+
+```julia
+icc(boot, Bernoulli(), :subj; model)
+```
+
+The observation-level methods also need the original model.
 
 ## References
 
-- Bartko, J. J. (1966). The intraclass correlation coefficient as a measure of reliability.
-  *Psychological Reports*, 19, 3–11.
 - Bliese, P. D. (2000). Within-group agreement, non-independence, and reliability. In K. J.
   Klein & S. W. Kozlowski (Eds.), *Multilevel Theory, Research, and Methods in
   Organizations* (pp. 349–381). Jossey-Bass.
@@ -315,7 +353,6 @@ since the bootstrap does not record it.
 - Cicchetti, D. V. (1994). Guidelines, criteria, and rules of thumb for evaluating normed
   and standardized assessment instruments in psychology. *Psychological Assessment*, 6,
   284–290.
-- Fisher, R. A. (1925). *Statistical Methods for Research Workers*. Oliver & Boyd.
 - Goldstein, H., Browne, W., & Rasbash, J. (2002). Partitioning variation in multilevel
   models. *Understanding Statistics*, 1, 223–231.
 - Johnson, P. C. D. (2014). Extension of Nakagawa & Schielzeth's ``R^2_{GLMM}`` to random
@@ -336,10 +373,7 @@ since the bootstrap does not record it.
   ``R^2`` and intra-class correlation coefficient from generalized linear mixed-effects
   models revisited and expanded. *Journal of the Royal Society Interface*, 14, 20170213.
   [doi:10.1098/rsif.2017.0213](https://doi.org/10.1098/rsif.2017.0213)
-- Nakagawa, S., & Schielzeth, H. (2010). Repeatability for Gaussian and non-Gaussian data.
-  *Biological Reviews*, 85, 935–956.
+- Nakagawa, S., & Schielzeth, H. (2010). Repeatability for Gaussian and non-Gaussian data: a
+  practical guide for biologists. *Biological Reviews*, 85, 935–956.
 - Shrout, P. E., & Fleiss, J. L. (1979). Intraclass correlations: uses in assessing rater
   reliability. *Psychological Bulletin*, 86, 420–428.
-- Stoffel, M. A., Nakagawa, S., & Schielzeth, H. (2017). rptR: repeatability estimation and
-  variance decomposition by generalized linear mixed-effects models. *Methods in Ecology and
-  Evolution*, 8, 1639–1644.

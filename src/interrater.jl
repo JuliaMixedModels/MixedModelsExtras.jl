@@ -67,11 +67,13 @@ end
 The full set of six inter-rater ICCs computed from the same table of ratings, as
 returned by [`icc`](@ref) when no `model`, `type` or `unit` is specified.
 
-Computing all six and comparing them is the workflow recommended by Liljequist,
-Elfving and Skavberg Roaldsen (2019): rather than committing to one ANOVA model in
-advance, fit all of them and let the data show whether systematic rater bias is
-present. Iterating over this object yields the individual [`InterraterICC`](@ref)
-values, and they can also be accessed by name:
+Liljequist, Elfving and Skavberg Roaldsen (2019) recommend computing and comparing the
+three single-measure coefficients: rather than committing to one ANOVA model in advance,
+let the data show whether systematic rater bias is present. The average-measure
+coefficients are included for completeness.
+
+Iterating over this object yields the individual [`InterraterICC`](@ref) values, and they
+can also be accessed by name:
 
 ```julia
 result = icc(ratings; target=:subj, rater=:judge, score=:y)
@@ -210,8 +212,8 @@ end
 
 Two-way ANOVA mean squares for an `n × k` matrix of ratings. Returns
 `(; subject, rater, residual, within)`, i.e. `MSR`, `MSC`, `MSE` and `MSW` in the
-notation of Shrout & Fleiss (1979) (`MSBS`, `MSBM`, `MSE` and `MSWS` in that of
-Liljequist et al. 2019).
+notation of McGraw & Wong (1996) (`BMS`, `JMS`, `EMS` and `WMS` in that of Shrout & Fleiss
+1979; `MSBS`, `MSBM`, `MSE` and `MSWS` in that of Liljequist et al. 2019).
 """
 function _meansquares(Y::AbstractMatrix{T}) where {T}
     n, k = size(Y)
