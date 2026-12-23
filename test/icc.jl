@@ -171,6 +171,28 @@ end
                           cbpp, Binomial(); wts=float(cbpp.hsz), progress)
     @test icc(model, :herd) == icc(model, [:herd]) == icc(model)
     @test icc(model, :herd) ≈ 0.1668 atol = 0.0005
+
+    @testset "number of trials" begin
+        # the observation-level variance is 1/(np(1-p)), not 1/(p(1-p))
+        n = mean(cbpp.hsz)
+        p = MixedModelsExtras._mean_probability(model)
+        @test MixedModelsExtras._mean_trials(model) ≈ n
+        @test MixedModelsExtras._residual_variance(model, :observation_level) ≈
+              1 / (n * p * (1 - p))
+        # reference value from R's performance 0.17.0:
+        # icc(glmer(cbind(incidence, size - incidence) ~ 1 + (1 | herd), cbpp, binomial),
+        #     approximation="observation_level")
+        @test icc(model, :herd; method=:observation_level) ≈ 0.542896 atol = 0.001
+
+        # the simulation converges to the same partition computed by quadrature
+        gh = MixedModels.GHnorm(25)
+        σ = sqrt(MixedModelsExtras._group_var(model))
+        μ = [inv(1 + exp(-(only(model.β) + σ * z))) for z in gh.z]
+        between = sum(gh.w .* abs2.(μ)) - abs2(sum(gh.w .* μ))
+        within = sum(gh.w .* μ .* (1 .- μ)) / n
+        @test icc(model, :herd; method=:simulation, nsim=50_000, rng=StableRNG(42)) ≈
+              between / (between + within) atol = 0.01
+    end
 end
 
 @testset "Bernoulli" begin

@@ -209,11 +209,13 @@ function _residual_variance(d::Union{Binomial,Bernoulli}, link, method::Symbol, 
         throw(ArgumentError("The theoretical observation-level variance is not defined " *
                             "for $(typeof(link)); use `method=:observation_level`."))
     end
+    # Nakagawa et al. (2017), Table 2
     p = _mean_probability(model)
-    link isa LogitLink && return 1 / (p * (1 - p))
+    n = _mean_trials(model)
+    link isa LogitLink && return 1 / (n * p * (1 - p))
     link isa ProbitLink &&
-        return 2π * p * (1 - p) * abs2(exp(abs2(quantile(Normal(), p) / sqrt(2))))
-    link isa CloglogLink && return p / abs2(log1p(-p)) / (1 - p)
+        return 2π * p * (1 - p) * abs2(exp(abs2(quantile(Normal(), p) / sqrt(2)))) / n
+    link isa CloglogLink && return p / (n * abs2(log1p(-p)) * (1 - p))
     return throw(ArgumentError("`method=:observation_level` is not defined for $(typeof(link))."))
 end
 
@@ -260,6 +262,17 @@ the spread of the fixed effects and so underestimate the rate.
 function _mean_rate(model::MixedModel)
     σ² = _group_var(model)
     return mean(η -> exp(η + σ² / 2), model.X * model.β)
+end
+
+"""
+    _mean_trials(model)
+
+The mean number of trials per observation for a binomial model, which MixedModels.jl
+stores as the case weights. This is 1 for binary data, where no weights are used.
+"""
+function _mean_trials(model::GeneralizedLinearMixedModel)
+    wts = model.resp.wts
+    return isempty(wts) ? 1.0 : mean(wts)
 end
 
 """
@@ -468,6 +481,8 @@ function _simulation_vpc(model::MixedModel, groups; conditional::Bool=false,
     η̄ = _mean_linear_predictor(model)
     linkfun = Link(model.resp)
     d = model.resp.d
+    # the response of a binomial model is a proportion, with variance μ(1-μ)/n
+    trials = d isa Binomial ? _mean_trials(model) : 1.0
 
     ninner = iszero(σ²other) ? 1 : max(1, isqrt(Int(nsim)))
     nouter = Int(nsim)
@@ -486,7 +501,7 @@ function _simulation_vpc(model::MixedModel, groups; conditional::Bool=false,
         for t in 1:ninner
             μ = linkinv(linkfun, η̄ + u + inner[t])
             m += μ
-            v += _conditional_variance(d, μ)
+            v += _conditional_variance(d, μ) / trials
             push!(allmeans, μ)
         end
         condmeans[s] = m / ninner
