@@ -185,7 +185,8 @@ function _residual_variance(model::GeneralizedLinearMixedModel, method::Symbol)
         throw(ArgumentError("GLMMs with dispersion parameters are not currently supported."))
     d = model.resp.d
     method = _resolve_method(d, method)
-    return _residual_variance(d, Link(model.resp), method, model)
+    moments = (; η=model.X * model.β, σ²=_group_var(model), trials=_mean_trials(model))
+    return _residual_variance(d, Link(model.resp), method, moments)
 end
 
 _resolve_method(d, method::Symbol) = method === :auto ? _default_method(d) : method
@@ -198,7 +199,10 @@ end
 const _BINOMIAL_METHODS = (:theoretical, :observation_level)
 const _POISSON_METHODS = (:delta, :lognormal, :trigamma)
 
-function _residual_variance(d::Union{Binomial,Bernoulli}, link, method::Symbol, model)
+# `moments` holds the quantities that the observation-level approximations depend on: the
+# fixed-effects linear predictor `η`, the total random-effects variance `σ²` and the mean
+# number of `trials`. It is not used, and so may be `nothing`, for `method=:theoretical`.
+function _residual_variance(d::Union{Binomial,Bernoulli}, link, method::Symbol, moments)
     method in _BINOMIAL_METHODS ||
         throw(ArgumentError("`method=$(repr(method))` is not defined for a $(typeof(d)) " *
                             "model; use one of $(_BINOMIAL_METHODS)."))
@@ -210,8 +214,8 @@ function _residual_variance(d::Union{Binomial,Bernoulli}, link, method::Symbol, 
                             "for $(typeof(link)); use `method=:observation_level`."))
     end
     # Nakagawa et al. (2017), Table 2
-    p = _mean_probability(model)
-    n = _mean_trials(model)
+    p = _mean_probability(link, moments.η, moments.σ²)
+    n = moments.trials
     link isa LogitLink && return 1 / (n * p * (1 - p))
     link isa ProbitLink &&
         return 2π * p * (1 - p) * abs2(exp(abs2(quantile(Normal(), p) / sqrt(2)))) / n
@@ -219,20 +223,20 @@ function _residual_variance(d::Union{Binomial,Bernoulli}, link, method::Symbol, 
     return throw(ArgumentError("`method=:observation_level` is not defined for $(typeof(link))."))
 end
 
-function _residual_variance(d::Poisson, link, method::Symbol, model)
+function _residual_variance(d::Poisson, link, method::Symbol, moments)
     method in _POISSON_METHODS ||
         throw(ArgumentError("`method=$(repr(method))` is not defined for a Poisson " *
                             "model; use one of $(_POISSON_METHODS)."))
     link isa LogLink ||
         throw(ArgumentError("Only the log link is supported for Poisson models, got " *
                             "$(typeof(link))."))
-    λ = _mean_rate(model)
+    λ = _mean_rate(moments.η, moments.σ²)
     method === :delta && return 1 / λ
     method === :lognormal && return log1p(1 / λ)
     return trigamma(λ)
 end
 
-function _residual_variance(d, link, method::Symbol, model)
+function _residual_variance(d, link, method::Symbol, moments)
     return throw(ArgumentError("Family $(typeof(d)) currently unsupported, please file an issue."))
 end
 
@@ -245,6 +249,7 @@ _mean_linear_predictor(model::MixedModel) = mean(model.X * model.β)
 
 """
     _mean_rate(model)
+    _mean_rate(η, σ²)
 
 The expected count for a Poisson model, ``λ = mean(exp(Xβ + σ²/2))``, where ``σ²`` is the
 total random-effects variance. The ``σ²/2`` term accounts for Jensen's inequality when
@@ -253,10 +258,8 @@ back-transforming from the log scale (Nakagawa et al. 2017, eq. 5.8).
 The average is taken on the response scale: exponentiating ``mean(Xβ)`` instead would ignore
 the spread of the fixed effects and so underestimate the rate.
 """
-function _mean_rate(model::MixedModel)
-    σ² = _group_var(model)
-    return mean(η -> exp(η + σ² / 2), model.X * model.β)
-end
+_mean_rate(model::MixedModel) = _mean_rate(model.X * model.β, _group_var(model))
+_mean_rate(η::AbstractVector, σ²) = mean(x -> exp(x + σ² / 2), η)
 
 """
     _mean_trials(model)
@@ -271,6 +274,7 @@ end
 
 """
     _mean_probability(model)
+    _mean_probability(link, η, σ²)
 
 The expected probability for a binomial model: the marginal probability for each
 observation, averaged over observations.
@@ -281,9 +285,10 @@ fitted model is averaged over the observed covariates instead. The two agree exa
 the only fixed effect is the intercept.
 """
 function _mean_probability(model::MixedModel)
-    link = Link(model.resp)
-    σ² = _group_var(model)
-    return mean(η -> _marginal_probability(link, η, σ²), model.X * model.β)
+    return _mean_probability(Link(model.resp), model.X * model.β, _group_var(model))
+end
+function _mean_probability(link::Link, η::AbstractVector, σ²)
+    return mean(x -> _marginal_probability(link, x, σ²), η)
 end
 
 """
@@ -580,7 +585,7 @@ function icc(boot::MixedModelBootstrap, family, groups::Union{Symbol,SymbolColle
     σ²res = if isnothing(model)
         _residual_variance(family, _boot_link(family, link, method), method, nothing)
     else
-        _residual_variance(model, method)
+        _boot_residual_variance(boot, model, method)
     end
     return _icc_bootstrap(boot, groups, σ²res, model, conditional, slopes, groupmean, k)
 end
@@ -638,14 +643,42 @@ end
 
 _boot_has_random_slopes(boot) = any(length(v) > 1 for v in boot.fcnames)
 
-function _boot_fixef_var(boot::MixedModelBootstrap, model::MixedModel)
+"""
+    _boot_residual_variance(boot, model, method)
+
+The observation-level variance for each bootstrap iteration.
+
+Other than the theoretical variances, which are constants, this depends on the fixed effects
+and the random-effects variances, and so has to be recomputed from each iteration's
+estimates for the bootstrap to reflect the uncertainty in it.
+"""
+function _boot_residual_variance(boot::MixedModelBootstrap,
+                                 model::GeneralizedLinearMixedModel, method::Symbol)
+    method === :theoretical && return _residual_variance(model, method)
+    d, link, trials = model.resp.d, Link(model.resp), _mean_trials(model)
+    σ²s = if _has_random_slopes(model)
+        _boot_group_var(boot, model, fnames(model))
+    else
+        _group_var(boot.σs)
+    end
+    return map(_boot_coefs(boot, model), σ²s) do β, σ²
+        return _residual_variance(d, link, method, (; η=model.X * β, σ², trials))
+    end
+end
+
+# the fixed effects of each bootstrap iteration, in the order of the columns of `model.X`
+function _boot_coefs(boot::MixedModelBootstrap, model::MixedModel)
     coefs = Dict{Int,Vector{Float64}}()
     order = Symbol.(coefnames(model))
     for row in Tables.rows(boot.β)
         v = get!(() -> zeros(length(order)), coefs, row.iter)
         v[findfirst(==(row.coefname), order)] = row.β
     end
-    return [var(model.X * coefs[i]) for i in sort!(collect(keys(coefs)))]
+    return [coefs[i] for i in sort!(collect(keys(coefs)))]
+end
+
+function _boot_fixef_var(boot::MixedModelBootstrap, model::MixedModel)
+    return [var(model.X * β) for β in _boot_coefs(boot, model)]
 end
 
 ####

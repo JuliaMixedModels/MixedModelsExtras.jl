@@ -258,6 +258,11 @@ end
         @test withmodel ≈ iccboot
         obslevel = icc(boot, Bernoulli(); model=modelbern, method=:observation_level)
         @test all(obslevel .< withmodel)
+        # the observation-level variance is recomputed for each iteration
+        σ²α = MixedModelsExtras._group_var(boot.σs)
+        β = [row.β for row in Tables.rows(boot.β)]
+        p = MixedModelsExtras._marginal_probability.(Ref(link), β, σ²α)
+        @test obslevel ≈ σ²α ./ (σ²α .+ inv.(p .* (1 .- p)))
         @test_throws ArgumentError icc(boot, Bernoulli(); method=:observation_level)
         @test_throws ArgumentError icc(boot, Poisson(); method=:lognormal)
     end
@@ -316,6 +321,18 @@ end
               icc(model, :index; method=:delta) <
               icc(model, :index; method=:lognormal)
         @test_throws ArgumentError icc(model, :index; method=:theoretical)
+    end
+
+    @testset "bootstrap" begin
+        small = fit(MixedModel, @formula(y ~ 1 + x + (1 | g)), counts, Poisson();
+                    fast=true, progress)
+        boot = parametricbootstrap(StableRNG(42), 20, small; progress)
+        # each iteration has its own expected rate, computed from its own estimates
+        σ²α = MixedModelsExtras._group_var(boot.σs)
+        βs = [[row.β for row in Tables.rows(boot.β) if row.iter == i] for i in 1:20]
+        λ = [mean(exp.(small.X * β .+ σ² / 2)) for (β, σ²) in zip(βs, σ²α)]
+        @test !allequal(λ)
+        @test icc(boot, Poisson(); model=small) ≈ σ²α ./ (σ²α .+ log1p.(inv.(λ)))
     end
 
     @testset "simulation VPC" begin
