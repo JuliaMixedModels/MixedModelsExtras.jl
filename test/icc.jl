@@ -352,6 +352,31 @@ end
                   Bernoulli(), CloglogLink(); fast=true, progress)
     @test MixedModelsExtras._residual_variance(cloglog, :theoretical) ≈ π^2 / 6
     @test MixedModelsExtras._residual_variance(cloglog, :observation_level) > 0
+
+    @testset "expected probability" begin
+        logit = fit(MixedModel, @formula(use ~ 1 + (1 | urban & dist)), contra,
+                    Bernoulli(); fast=true, progress)
+        observed = mean(==("Y"), contra.use)
+        # whatever the link, the expected probability should be near the observed
+        # proportion; it is not the inverse logit of the linear predictor
+        @testset "$(nameof(typeof(link)))" for (m, link) in ((logit, LogitLink()),
+                                                             (probit, ProbitLink()),
+                                                             (cloglog, CloglogLink()))
+            p = MixedModelsExtras._mean_probability(m)
+            @test p ≈ observed atol = 0.02
+            # agrees with brute-force integration over the random effects
+            σ = sqrt(MixedModelsExtras._group_var(m))
+            z = quantile.(Normal(), ((1:10_000) .- 0.5) ./ 10_000)
+            @test p ≈ mean(GLM.linkinv.(Ref(link), only(m.β) .+ σ .* z)) atol = 1e-3
+        end
+
+        # with covariates, the average is over the observations on the response scale
+        full = fit(MixedModel,
+                   @formula(use ~ 1 + age + abs2(age) + urban + livch +
+                                  (1 | urban & dist)), contra, Bernoulli();
+                   fast=true, progress)
+        @test MixedModelsExtras._mean_probability(full) ≈ observed atol = 0.02
+    end
 end
 
 @testset "Fallback" begin

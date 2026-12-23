@@ -240,12 +240,6 @@ end
     _mean_linear_predictor(model)
 
 The average of the fixed-effects linear predictor, ``mean(Xβ)``.
-
-Nakagawa et al. (2017) express the observation-level variance in terms of the intercept
-of a corresponding intercept-only ("null") model. MixedModels.jl does not retain the
-data needed to refit such a model, so the mean of the fixed-effects linear predictor is
-used instead. The two agree exactly when the only fixed effect is the intercept, and
-closely when the covariates are centered.
 """
 _mean_linear_predictor(model::MixedModel) = mean(model.X * model.β)
 
@@ -278,13 +272,38 @@ end
 """
     _mean_probability(model)
 
-The expected probability for a binomial model, using the third-order approximation to
-the mean of a logit-normal distribution used by Nakagawa et al. (2017).
+The expected probability for a binomial model: the marginal probability for each
+observation, averaged over observations.
+
+Nakagawa et al. (2017) compute this from the intercept of a corresponding intercept-only
+("null") model. MixedModels.jl does not retain the data needed to refit such a model, so the
+fitted model is averaged over the observed covariates instead. The two agree exactly when
+the only fixed effect is the intercept.
 """
 function _mean_probability(model::MixedModel)
-    η = _mean_linear_predictor(model)
+    link = Link(model.resp)
     σ² = _group_var(model)
+    return mean(η -> _marginal_probability(link, η, σ²), model.X * model.β)
+end
+
+"""
+    _marginal_probability(link, η, σ²)
+
+The probability at linear predictor `η`, marginalized over random effects with variance `σ²`.
+
+For the logit link this is the approximation of McCulloch et al., as given by Nakagawa et
+al. (2017, eq. 6.8). The probit link has an exact solution, and for other links the integral
+is evaluated by Gauss-Hermite quadrature.
+"""
+function _marginal_probability(::LogitLink, η, σ²)
     return logistic(η - 0.5 * σ² * tanh(η * (1 + 2 * exp(-0.5 * σ²)) / 6))
+end
+
+_marginal_probability(::ProbitLink, η, σ²) = cdf(Normal(), η / sqrt(1 + σ²))
+
+function _marginal_probability(link::Link, η, σ²)
+    σ = sqrt(σ²)
+    return sum(w * linkinv(link, η + σ * z) for (z, w) in GHnorm(25))
 end
 
 logistic(x) = inv(1 + exp(-x))

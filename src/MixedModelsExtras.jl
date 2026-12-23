@@ -10,7 +10,7 @@ using StatsBase
 using StatsModels
 using Tables
 
-using MixedModels: replicate, fname
+using MixedModels: replicate, fname, GHnorm
 using GLM: linkinv, Link, LogitLink, ProbitLink, CloglogLink, LogLink
 using StatsModels: termnames, vif, gvif
 export termnames, gvif, vif
