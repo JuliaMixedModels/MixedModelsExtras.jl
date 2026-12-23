@@ -356,7 +356,10 @@ with `REML=true` to match a classical ANOVA-based calculation.
 When a `MixedModelBootstrap` is passed, a vector of ICC values, one per bootstrap
 iteration, is returned; `confint` computes an interval from it. Because
 `MixedModelBootstrap` does not store the model family, the family must be given for
-generalized linear mixed models, e.g. `Bernoulli()` or `Poisson()`.
+generalized linear mixed models, e.g. `Bernoulli()` or `Poisson()`. The link function is
+not stored either: pass it as `link`, e.g. `link=ProbitLink()`, or pass the original model
+as `model`, whose link then takes precedence. If neither is given, the logit link is
+assumed with a warning.
 
 The bootstrap stores only variances and correlations, so a model with random slopes
 (or `conditional=true`, which needs the fixed-effects model matrix) additionally
@@ -552,19 +555,20 @@ function icc(boot::MixedModelBootstrap, groups::Union{Symbol,SymbolCollection};
 end
 
 function icc(boot::MixedModelBootstrap, family, groups::Union{Symbol,SymbolCollection};
-             model=nothing, method::Symbol=:auto, conditional::Bool=false,
+             model=nothing, link=nothing, method::Symbol=:auto, conditional::Bool=false,
              slopes::Symbol=:mean, groupmean::Bool=false, k=nothing)
     method = _resolve_method(family, method)
     σ²res = if isnothing(model)
-        _residual_variance(family, _boot_link(family, method), method, nothing)
+        _residual_variance(family, _boot_link(family, link, method), method, nothing)
     else
         _residual_variance(model, method)
     end
     return _icc_bootstrap(boot, groups, σ²res, model, conditional, slopes, groupmean, k)
 end
 
-# Only the family is known, so only the link-free (theoretical) variances are available.
-function _boot_link(family, method::Symbol)
+# Without the model there are no coefficients, so only the theoretical variances are
+# available. Those depend on the link, which the bootstrap does not record.
+function _boot_link(family, link, method::Symbol)
     method in _POISSON_METHODS &&
         throw(ArgumentError("`method=$(repr(method))` needs the fitted model to compute " *
                             "the expected rate; pass it as the `model` keyword argument."))
@@ -572,6 +576,9 @@ function _boot_link(family, method::Symbol)
         throw(ArgumentError("`method=:observation_level` needs the fitted model to " *
                             "compute the expected probability; pass it as the `model` " *
                             "keyword argument."))
+    isnothing(link) || return link
+    @warn "The bootstrap does not record the link function, so the logit link is assumed. " *
+          "Pass either `link` or the original model as `model`."
     return LogitLink()
 end
 

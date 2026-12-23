@@ -241,12 +241,16 @@ end
     @testset "bootstrap" begin
         boot = parametricbootstrap(StableRNG(42), 100, modelbern; progress)
         @test_throws ArgumentError icc(boot)
-        iccboot = icc(boot, Bernoulli())
+        link = LogitLink()
+        iccboot = icc(boot, Bernoulli(); link)
         ci = shortestcovint(iccboot)
         @test first(ci) < icc(modelbern) < last(ci)
-        @test iccboot ≈ icc(boot, Bernoulli(), Symbol("urban & dist"))
+        @test iccboot ≈ icc(boot, Bernoulli(), Symbol("urban & dist"); link)
         @test confint(iccboot) == ci
-        @test confint(icc(boot, Bernoulli(), Symbol("urban & dist"))) == ci
+        @test confint(icc(boot, Bernoulli(), Symbol("urban & dist"); link)) == ci
+        # the link cannot be recovered from the bootstrap, so assuming one is not silent
+        @test iccboot == @test_logs((:warn, r"logit link is assumed"),
+                                    icc(boot, Bernoulli()))
 
         # passing the model lets the observation-level methods be used, since they
         # need more than the family alone
@@ -334,6 +338,15 @@ end
                  Bernoulli(), ProbitLink(); fast=true, progress)
     @test MixedModelsExtras._residual_variance(probit, :theoretical) == 1.0
     @test MixedModelsExtras._residual_variance(probit, :observation_level) > 0
+
+    @testset "bootstrap" begin
+        # the theoretical variance is 1 for probit, not π²/3
+        boot = parametricbootstrap(StableRNG(42), 20, probit; progress)
+        σ²α = MixedModelsExtras._group_var(boot.σs)
+        @test icc(boot, Bernoulli(); link=ProbitLink()) ≈ σ²α ./ (σ²α .+ 1)
+        @test icc(boot, Bernoulli(); model=probit) ≈
+              icc(boot, Bernoulli(); link=ProbitLink())
+    end
 
     cloglog = fit(MixedModel, @formula(use ~ 1 + (1 | urban & dist)), contra,
                   Bernoulli(), CloglogLink(); fast=true, progress)
