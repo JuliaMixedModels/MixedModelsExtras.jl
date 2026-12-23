@@ -250,12 +250,16 @@ _mean_linear_predictor(model::MixedModel) = mean(model.X * model.β)
 """
     _mean_rate(model)
 
-The expected count ``λ = exp(η̄ + σ²/2)`` for a Poisson model, where ``σ²`` is the total
-random-effects variance. The correction term accounts for Jensen's inequality when
-back-transforming from the log scale.
+The expected count for a Poisson model, ``λ = mean(exp(Xβ + σ²/2))``, where ``σ²`` is the
+total random-effects variance. The ``σ²/2`` term accounts for Jensen's inequality when
+back-transforming from the log scale (Nakagawa et al. 2017, eq. 5.8).
+
+The average is taken on the response scale: exponentiating ``mean(Xβ)`` instead would ignore
+the spread of the fixed effects and so underestimate the rate.
 """
 function _mean_rate(model::MixedModel)
-    return exp(_mean_linear_predictor(model) + _group_var(model) / 2)
+    σ² = _group_var(model)
+    return mean(η -> exp(η + σ² / 2), model.X * model.β)
 end
 
 """

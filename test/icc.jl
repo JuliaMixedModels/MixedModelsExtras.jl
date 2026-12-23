@@ -238,6 +238,14 @@ end
 end
 
 @testset "Poisson" begin
+    # a small simulated dataset, for tests that need a quick and well-behaved fit
+    counts = let rng = StableRNG(5), g = repeat(1:40; inner=15), x = randn(rng, 600)
+        u = 0.5 .* randn(rng, 40)
+        DataFrame(; g=string.(g), x,
+                  y=[rand(rng, Poisson(exp(xi + u[gi])))
+                     for (xi, gi) in zip(x, g)])
+    end
+
     grouseticks = DataFrame(dataset(:grouseticks))
     grouseticks.ch = grouseticks.height .- mean(grouseticks.height)
     model = fit(MixedModel,
@@ -245,10 +253,29 @@ end
                 grouseticks, Poisson(); fast=true, progress)
     # the observation-level variance is the lognormal approximation of
     # Nakagawa et al. (2017); before v3 a residual variance of exactly 1 was used
-    @test icc(model, :index) ≈ 0.20623907348997433 atol = 0.0005
-    @test icc(model, [:index, :brood]) ≈ 0.593994569498534 atol = 0.0005
-    @test icc(model, [:index, :brood, :location]) ≈ 0.816131958369578 atol = 0.0005
+    @test icc(model, :index) ≈ 0.2254 atol = 0.0005
+    @test icc(model, [:index, :brood]) ≈ 0.6492 atol = 0.0005
+    @test icc(model, [:index, :brood, :location]) ≈ 0.8921 atol = 0.0005
     @test icc(model, [:index, :brood, :location]) == icc(model)
+
+    @testset "expected rate" begin
+        # exp(mean(Xβ) + σ²/2) ignores the spread of the fixed effects and gives 3.41,
+        # about half of the observed mean count
+        λ = MixedModelsExtras._mean_rate(model)
+        @test λ ≈ mean(grouseticks.ticks) rtol = 0.1
+        # exp(β₀ + σ²/2) from the intercept-only model, as in Nakagawa et al. (2017),
+        # eq. 5.8, is 7.3686 when fit with lme4::glmer(..., nAGQ=0)
+        @test λ ≈ 7.3686 rtol = 0.1
+        # so the ICC of the actual groups is close to that of R's performance 0.17.0, 0.662,
+        # which treats the observation-level term as overdispersion and not as a group
+        @test icc(model, [:brood, :location]) ≈ 0.662 atol = 0.01
+
+        # with only an intercept, this is exactly eq. 5.8
+        null = fit(MixedModel, @formula(y ~ 1 + (1 | g)), counts, Poisson(); fast=true,
+                   progress)
+        @test MixedModelsExtras._mean_rate(null) ≈
+              exp(only(null.β) + MixedModelsExtras._group_var(null) / 2)
+    end
 
     @testset "observation-level variance" begin
         # all three approximations are functions of the same expected rate
