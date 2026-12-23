@@ -232,9 +232,21 @@ Three decisions pick out a coefficient, and they map onto the keyword arguments:
   ``k`` ratings will be. The average-measure coefficient is the larger of the two whenever the
   ICC is positive.
 
-McGraw and Wong's remaining four forms distinguish random from fixed raters. Liljequist et
-al. show that this distinction does not change the formulas for a given data matrix -- only
-the population the inference generalizes to -- so `icc` computes six distinct values.
+McGraw and Wong's remaining four forms distinguish random from fixed raters. They note that
+this distinction affects the interpretation of a coefficient but not its calculation: with
+random raters, the inference generalizes beyond the raters in the data, and with fixed raters
+it does not. Liljequist et al. come to the same conclusion about the formulas for the
+single-measure coefficients. `icc` therefore computes six distinct values.
+
+!!! warning "Average measures with fixed raters"
+    If the raters are fixed *and* there is an interaction between target and rater, that is,
+    if some raters rate particular targets systematically higher or lower than their overall
+    tendency would suggest, then ICC(C,k) and ICC(A,k) cannot be estimated (McGraw and Wong,
+    1996, Table 5). With one rating per target and rater, the interaction cannot be told
+    apart from noise, so `icc` cannot detect this. Interpreting the average-measure
+    coefficients for fixed raters means assuming that there is no such interaction. The
+    single-measure coefficients and the coefficients for random raters do not need this
+    assumption.
 
 ### The Liljequist workflow
 
