@@ -111,10 +111,70 @@ end
     # the mixed-model estimator handles it
     result = icc(incomplete; target=:target, rater=:rater, score=:score, estimator=:lmm)
     @test result isa InterraterICCTable
-    @test 0 < result.ICCC1.estimate < 1
+    # reference values computed from the REML variance components of lme4 fits,
+    # lmer(y ~ 1 + (1 | target) + (1 | rater)) and, for the one-way coefficients,
+    # lmer(y ~ 1 + (1 | target)). Average measures refer to the harmonic mean number of
+    # ratings per target, not to the number of raters.
+    @test result.ICCA1.k == 4
+    @test result.ICCA1.ratings_per_target ≈ 3.789473684
+    @test result.ICC1.estimate ≈ 0.1959678 atol = 1e-3
+    @test result.ICCA1.estimate ≈ 0.3054301 atol = 1e-3
+    @test result.ICCC1.estimate ≈ 0.7268803 atol = 1e-3
+    @test result.ICC1k.estimate ≈ 0.4801450 atol = 1e-3
+    @test result.ICCAk.estimate ≈ 0.6249600 atol = 1e-3
+    @test result.ICCCk.estimate ≈ 0.9097904 atol = 1e-3
+    @test result.ICCA1.varcomp.rater ≈ 5.0646293 rtol = 1e-2
+
+    # the F tests are not defined for incomplete data
+    @test all(c -> isnan(c.F) && isnan(c.p) && isnan(c.biastest.p), result)
+    str = sprint(show, MIME("text/plain"), result)
+    @test occursin("3.7895 ratings per target", str)
+    @test !occursin("rater bias", str)
+    str = sprint(show, MIME("text/plain"), result.ICCA1)
+    @test !occursin("p = ", str)
+
+    # missing scores are the same as absent rows
+    withmissing = allowmissing(SF_LONG)
+    withmissing.score[end] = missing
+    viamissing = icc(withmissing; target=:target, rater=:rater, score=:score,
+                     estimator=:lmm)
+    @test viamissing.ICCAk.estimate ≈ result.ICCAk.estimate
 
     duplicated = vcat(SF_LONG, SF_LONG[1:1, :])
     @test_throws ArgumentError icc(duplicated; target=:target, rater=:rater, score=:score)
+end
+
+@testset "different raters for each target" begin
+    # the one-way design: rater labels are never shared between targets
+    kwargs = (; target=:target, rater=:rater, score=:score, model=:oneway)
+    nested = transform(SF_LONG, [:target, :rater] => ByRow((t, r) -> 10t + r) => :rater)
+    for unit in (:single, :average)
+        crossed = icc(SF_LONG; kwargs..., unit)
+        result = icc(nested; kwargs..., unit)
+        # the one-way coefficients do not depend on how the raters are labelled
+        @test result.estimate ≈ crossed.estimate
+        @test collect(confint(result)) ≈ collect(confint(crossed))
+        @test result.F ≈ crossed.F
+        @test result.df2 == 18
+        @test result.k == 24
+        @test result.ratings_per_target == 4
+        # rater bias cannot be separated from noise
+        @test isnan(result.biastest.F)
+        @test !occursin("rater bias", sprint(show, MIME("text/plain"), result))
+
+        lmm = icc(nested; kwargs..., unit, estimator=:lmm)
+        @test lmm.estimate ≈ crossed.estimate rtol = 1e-4
+        @test lmm.df2 == 18
+    end
+
+    # the two-way coefficients need raters to be shared
+    @test_throws ArgumentError icc(nested; target=:target, rater=:rater, score=:score)
+    # one-way ANOVA needs equally many ratings per target, and more than one
+    @test_throws ArgumentError icc(nested[1:(end - 1), :]; kwargs...)
+    @test_throws ArgumentError icc(nested[1:6, :]; kwargs...)
+    @test_throws ArgumentError icc(nested[1:6, :]; kwargs..., estimator=:lmm)
+    # the mixed model does not
+    @test icc(nested[1:(end - 1), :]; kwargs..., estimator=:lmm).estimate ≈ 0.1959678 atol = 1e-3
 end
 
 @testset "negative estimates" begin
@@ -131,6 +191,13 @@ end
            result.ICC1.meansquares.within) /
           (result.ICC1.meansquares.subject +
            2 * result.ICC1.meansquares.within)
+
+    # the mixed-model estimator constrains variances to be non-negative, so it returns a
+    # boundary fit at zero instead, even in the presence of rater variance
+    biased = transform(noisy, [:rater, :score] => ByRow((r, y) -> 4r + y) => :score)
+    @test icc(biased; target=:target, rater=:rater, score=:score).ICC1.estimate < 0
+    lmm = icc(biased; target=:target, rater=:rater, score=:score, estimator=:lmm)
+    @test all(c -> c.estimate >= 0, lmm)
 end
 
 @testset "recovers known variance components" begin

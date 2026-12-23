@@ -637,17 +637,33 @@ function icc(tbl; target::Symbol, rater::Symbol, score::Symbol,
     0 < level < 1 ||
         throw(ArgumentError("`level` must lie strictly between 0 and 1, got $level."))
 
-    ms, n, k = if estimator === :lmm
-        _meansquares_lmm(tbl, target, rater, score; reml)
-    else
-        Y = _rating_matrix(tbl, target, rater, score)
-        _meansquares(Y), size(Y, 1), size(Y, 2)
+    # with none of model/type/unit specified, return all six coefficients
+    all_six = isnothing(model) && isnothing(type) && isnothing(unit)
+    if !all_six
+        model = something(model, :twoway)
+        type = something(type, :agreement)
+        unit = something(unit, :single)
+        model in (:oneway, :twoway) ||
+            throw(ArgumentError("`model` must be either :oneway or :twoway, got " *
+                                "$(repr(model))."))
+        type in (:agreement, :consistency) ||
+            throw(ArgumentError("`type` must be either :agreement or :consistency, got " *
+                                "$(repr(type))."))
+        unit in (:single, :average) ||
+            throw(ArgumentError("`unit` must be either :single or :average, got " *
+                                "$(repr(unit))."))
     end
 
-    # with none of model/type/unit specified, return all six coefficients, the workflow
-    # recommended by Liljequist et al. (2019)
-    if isnothing(model) && isnothing(type) && isnothing(unit)
-        coefs = [_interrater_icc(ms, n, k, m, t, u, level, estimator)
+    design = _rating_design(tbl, target, rater, score)
+    ms = if estimator === :lmm
+        _meansquares_lmm(design, model; reml)
+    else
+        anova = _meansquares_anova(design, model)
+        (; oneway=anova, twoway=anova)
+    end
+
+    if all_six
+        coefs = [_interrater_icc(ms[m], design, m, t, u, level, estimator)
                  for (m, t, u) in ((:oneway, :agreement, :single),
                                    (:twoway, :agreement, :single),
                                    (:twoway, :consistency, :single),
@@ -657,19 +673,7 @@ function icc(tbl; target::Symbol, rater::Symbol, score::Symbol,
         return InterraterICCTable(coefs)
     end
 
-    model = something(model, :twoway)
-    type = something(type, :agreement)
-    unit = something(unit, :single)
-    model in (:oneway, :twoway) ||
-        throw(ArgumentError("`model` must be either :oneway or :twoway, got " *
-                            "$(repr(model))."))
-    type in (:agreement, :consistency) ||
-        throw(ArgumentError("`type` must be either :agreement or :consistency, got " *
-                            "$(repr(type))."))
-    unit in (:single, :average) ||
-        throw(ArgumentError("`unit` must be either :single or :average, got " *
-                            "$(repr(unit))."))
-    return _interrater_icc(ms, n, k, model, type, unit, level, estimator)
+    return _interrater_icc(ms[model], design, model, type, unit, level, estimator)
 end
 
 ####
